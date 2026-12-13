@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { SessionFooter } from "./session-footer";
-import type { SessionIndicatorData } from "../lib/session-indicator";
+import { SessionFooter, SessionFooterTip } from "./session-footer";
+import { sessionIndicatorParts, type SessionIndicatorData } from "../lib/session-indicator";
 
 const data = (overrides: Partial<SessionIndicatorData> = {}): SessionIndicatorData => ({
   available: true, source: "pi-session",
@@ -12,27 +12,52 @@ const data = (overrides: Partial<SessionIndicatorData> = {}): SessionIndicatorDa
   breakdown: [], ...overrides,
 });
 
+const footer = (overrides: Partial<SessionIndicatorData> = {}) =>
+  renderToStaticMarkup(<SessionFooter data={data(overrides)} />);
+const tip = (overrides: Partial<SessionIndicatorData> = {}) => {
+  const value = data(overrides);
+  return renderToStaticMarkup(<SessionFooterTip data={value} parts={sessionIndicatorParts(value)!} />);
+};
+const text = (html: string) => html.replace(/<[^>]*>/g, "");
+
 describe("SessionFooter", () => {
-  it("renders Ultimate's tokens, cost and context items in mono 11px", () => {
-    const html = renderToStaticMarkup(<SessionFooter data={data()} />);
+  it("shows only the price inline, in muted mono 11px at every width", () => {
+    const html = footer();
+    expect(text(html)).toBe("$0.412");
     expect(html).toContain("text-[11px]");
     expect(html).toContain("JetBrains Mono");
-    for (const part of ["↑6", "↓3.3k", "R100k", "W6.5k", "CH98.5%", "$0.412", " (sub)", "5.8%/1.0M"]) {
-      expect(html).toContain(part);
-    }
-    expect(html).toContain("width:5.8442%");
-    expect(html).not.toContain("var(--destructive");
+    expect(html).toContain("var(--muted-foreground");
+    expect(html).not.toContain("hidden");
   });
 
-  it("colours only the context item above the thresholds", () => {
-    const warning = renderToStaticMarkup(<SessionFooter data={data({ contextUsedTokens: 750_000 })} />);
-    expect(warning).toContain('style="color:var(--warning-text, var(--warning, #b45309))" aria-label="Context window usage"');
+  it("keeps the ~ prefix for estimated cost", () => {
+    expect(text(footer({ source: "bb-events", costEstimated: true }))).toBe("~$0.412");
+  });
+
+  it("keeps the details reachable when the price is unknown", () => {
+    expect(text(footer({ costUsd: null }))).toBe("$?");
+  });
+
+  it("renders nothing without usage to show", () => {
+    expect(footer({ available: false })).toBe("");
+    expect(footer({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 })).toBe("");
+  });
+});
+
+describe("SessionFooterTip", () => {
+  it("has every value the inline price leaves out", () => {
+    const content = text(tip());
+    for (const part of [
+      "↑6", "↓3.3k", "R100k", "W6.5k", "CH98.5%", "$0.412 (sub)", "Context 5.8%/1.0M",
+      "About 58,442 of 1,000,000 tokens in context", "Automatic compaction on", "Running on a subscription",
+    ]) expect(content).toContain(part);
+  });
+
+  it("colours only the context line above the thresholds", () => {
+    expect(tip()).not.toContain("color:");
+    const warning = tip({ contextUsedTokens: 750_000 });
+    expect(warning).toContain('style="color:var(--warning-text, var(--warning, #b45309))">Context 75.0%/1.0M');
     expect(warning.match(/--warning-text/g)).toHaveLength(1);
-    const error = renderToStaticMarkup(<SessionFooter data={data({ contextUsedTokens: 950_000 })} />);
-    expect(error).toContain("color:var(--destructive");
-  });
-
-  it("renders nothing without data to show", () => {
-    expect(renderToStaticMarkup(<SessionFooter data={data({ available: false })} />)).toBe("");
+    expect(tip({ contextUsedTokens: 950_000 })).toContain("color:var(--destructive");
   });
 });

@@ -47,9 +47,8 @@ export function createFooterHost(doc: Document = document) {
   Object.assign(host.style, {
     display: "flex",
     alignItems: "center",
-    minWidth: "0",
-    maxWidth: "min(62vw, 40rem)",
-    overflow: "hidden",
+    // Just the price: short enough to never be clipped.
+    flexShrink: "0",
   });
   return host;
 }

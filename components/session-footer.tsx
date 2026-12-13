@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useComposer, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "../server";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
-import { cn } from "../lib/utils";
 import { attachFooterHost } from "../lib/composer-footer-anchor";
 import {
   contextLevel,
@@ -11,6 +10,7 @@ import {
   formatSessionIndicator,
   sessionIndicatorParts,
   type SessionIndicatorData,
+  type SessionIndicatorParts,
   type UsageBucket,
 } from "../lib/session-indicator";
 
@@ -22,41 +22,9 @@ const RUNNING_REFRESH_MS = 10_000;
 const FONT = "'JetBrains Mono', 'JetBrainsMono Nerd Font', 'JetBrainsMono NF', var(--font-mono, ui-monospace), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 const COLOR = {
   muted: "var(--muted-foreground, #777)",
-  strong: "color-mix(in oklch, var(--foreground, currentColor) 80%, transparent)",
   warning: "var(--warning-text, var(--warning, #b45309))",
   error: "var(--destructive, #dc2626)",
-  track: "var(--muted, rgba(127,127,127,.25))",
 };
-
-/** A status-line item with an optional tooltip, as in Ultimate's `Item`. */
-function Item({ children, tip, className, style, label }: {
-  children: ReactNode;
-  tip?: ReactNode;
-  className?: string;
-  style?: React.CSSProperties;
-  label?: string;
-}) {
-  const content = (
-    <span
-      className={cn("flex min-w-0 items-center gap-1.5", className)}
-      style={style}
-      aria-label={label}
-      // Keyboard users reach the tooltip like the neighbouring gauge.
-      tabIndex={tip ? 0 : undefined}
-    >
-      {children}
-    </span>
-  );
-  if (!tip) return content;
-  return (
-    <Tooltip delayDuration={150}>
-      <TooltipTrigger asChild>{content}</TooltipTrigger>
-      <TooltipContent side="top" className="max-w-md text-[11px] leading-5" style={{ fontFamily: FONT }}>
-        {tip}
-      </TooltipContent>
-    </Tooltip>
-  );
-}
 
 const dollars = (cost: number) => `$${cost.toFixed(cost < 1 ? 4 : 2)}`;
 
@@ -75,9 +43,22 @@ function BucketRow({ bucket }: { bucket: UsageBucket }) {
   );
 }
 
-function TokensTip({ data }: { data: SessionIndicatorData }) {
+/** Everything the inline price leaves out: totals, context, breakdown and how the cost was found. */
+export function SessionFooterTip({ data, parts }: { data: SessionIndicatorData; parts: SessionIndicatorParts }) {
+  const level = contextLevel(parts.contextPercent);
+  const contextColor = level === "error" ? COLOR.error : level === "warning" ? COLOR.warning : undefined;
   return (
     <div className="space-y-1">
+      <div className="flex flex-wrap gap-x-1.5 tabular-nums">
+        {parts.tokens.map((part) => <span key={part}>{part}</span>)}
+        {parts.cost && <span>{parts.cost}{parts.subscription && " (sub)"}</span>}
+      </div>
+      {parts.context && (
+        <div className="max-w-72">
+          <div className="tabular-nums" style={contextColor ? { color: contextColor } : undefined}>Context {parts.context}</div>
+          <div className="opacity-80">{contextTip(data)}</div>
+        </div>
+      )}
       {data.breakdown.length > 0 && (
         <div className="grid grid-cols-[minmax(0,auto)_auto] gap-x-3">
           {data.breakdown.map((bucket) => <BucketRow bucket={bucket} key={`${bucket.kind}:${bucket.label}`} />)}
@@ -112,49 +93,33 @@ function contextTip(data: SessionIndicatorData) {
   return <>{head}{compaction && <div>{compaction}</div>}</>;
 }
 
+/**
+ * Only the price is inline: bb's right-hand footer group never shrinks, so any
+ * extra width here truncates bb's own workspace and branch controls.
+ */
 export function SessionFooter({ data }: { data: SessionIndicatorData }) {
   const parts = sessionIndicatorParts(data);
-  if (!parts) return null;
-  const level = contextLevel(parts.contextPercent);
-  const contextColor = level === "error" ? COLOR.error : level === "warning" ? COLOR.warning : undefined;
+  // "$?" keeps the details reachable when the model has no known price.
+  const price = parts?.cost ?? (parts?.tokens.length ? "$?" : null);
+  if (!parts || !price) return null;
   return (
     <TooltipProvider>
-      <span
-        className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap text-[11px] tabular-nums leading-none"
-        style={{ fontFamily: FONT, color: COLOR.muted }}
-      >
-        {(parts.tokens.length > 0 || parts.cost) && (
-          <Item
-            // On a phone bb's own gauge already shows the share; keep the line short.
-            className="max-md:hidden"
-            label="Session token usage and cost"
-            tip={<TokensTip data={data} />}
+      <Tooltip delayDuration={150}>
+        <TooltipTrigger asChild>
+          <span
+            className="shrink-0 whitespace-nowrap text-[11px] tabular-nums leading-none"
+            style={{ fontFamily: FONT, color: COLOR.muted }}
+            aria-label={`Session usage: ${formatSessionIndicator(data)}`}
+            // Keyboard users reach the tooltip like the neighbouring gauge.
+            tabIndex={0}
           >
-            {parts.tokens.map((part) => <span key={part}>{part}</span>)}
-            {parts.cost && (
-              <span style={{ color: COLOR.strong }}>
-                {parts.cost}
-                {parts.subscription && <span style={{ color: COLOR.muted }}> (sub)</span>}
-              </span>
-            )}
-          </Item>
-        )}
-        {parts.context && (
-          <Item label="Context window usage" style={contextColor ? { color: contextColor } : undefined} tip={contextTip(data)}>
-            <span
-              className="relative h-1.5 w-8 shrink-0 overflow-hidden rounded-full"
-              style={{ background: COLOR.track }}
-              aria-hidden="true"
-            >
-              <span
-                className="absolute inset-y-0 left-0 rounded-full"
-                style={{ width: `${Math.min(100, Math.max(0, parts.contextPercent ?? 0))}%`, background: "currentColor", opacity: 0.7 }}
-              />
-            </span>
-            <span>{parts.context}</span>
-          </Item>
-        )}
-      </span>
+            {price}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="top" className="max-w-md text-[11px] leading-5" style={{ fontFamily: FONT }}>
+          <SessionFooterTip data={data} parts={parts} />
+        </TooltipContent>
+      </Tooltip>
     </TooltipProvider>
   );
 }
